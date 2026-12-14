@@ -3,7 +3,9 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { createNoise3D } from 'simplex-noise'
 import { makeTerrain, buildIslandGeometry, rng } from './terrain.js'
-import { growVegetation, segmentMatrix } from './vegetation.js'
+import { growVegetation } from './vegetation.js'
+import { buildTrees, buildCardCloud } from './plants.js'
+import { leafTexture } from './ezTree.js'
 
 const wind = { value: 0 }
 
@@ -47,31 +49,13 @@ function tuftGeometry() {
   return g
 }
 
-// A leafy puff: a lumpy ball, darker underneath (self-shade) and speckled.
-function puffGeometry() {
-  const g = new THREE.IcosahedronGeometry(1, 4)
-  const noise = createNoise3D(rng(11))
-  const p = g.attributes.position, v = new THREE.Vector3(), col = []
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i)
-    const n = noise(v.x * 1.6, v.y * 1.6, v.z * 1.6) * 0.2 + noise(v.x * 6, v.y * 6, v.z * 6) * 0.045
-    v.multiplyScalar(1 + n)
-    p.setXYZ(i, v.x, v.y, v.z)
-    const shade = 0.55 + 0.45 * (v.y * 0.5 + 0.5) + n * 0.6
-    col.push(shade, shade, shade)
-  }
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
-  g.computeVertexNormals()
-  return g
-}
-
 function rockGeometry() {
-  const g = new THREE.DodecahedronGeometry(1, 1)
+  const g = new THREE.IcosahedronGeometry(1, 6)
   const noise = createNoise3D(rng(5))
   const p = g.attributes.position, v = new THREE.Vector3()
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i)
-    v.multiplyScalar(1 + 0.18 * noise(v.x * 1.3, v.y * 1.3, v.z * 1.3))
+    v.multiplyScalar(1 + 0.2 * noise(v.x * 1.1, v.y * 1.1, v.z * 1.1) + 0.05 * noise(v.x * 4, v.y * 4, v.z * 4) + 0.015 * noise(v.x * 12, v.y * 12, v.z * 12))
     v.y *= 0.7
     p.setXYZ(i, v.x, v.y, v.z)
   }
@@ -118,48 +102,64 @@ function Grass({ tufts }) {
   return <instancedMesh ref={ref} args={[geometry, material, tufts.length]} receiveShadow castShadow />
 }
 
-function Puffs({ puffs }) {
-  const ref = useRef()
-  const geometry = useMemo(puffGeometry, [])
-  useLayoutEffect(() => {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3()
-    const rand = rng(17)
-    puffs.forEach((p, i) => {
-      q.setFromEuler(e.set(rand() * 6, rand() * 6, rand() * 6))
-      s.set(p.scale, p.scale * 0.85, p.scale)
-      ref.current.setMatrixAt(i, m.compose(p.p, q, s))
-      ref.current.setColorAt(i, p.color)
-    })
-    ref.current.instanceMatrix.needsUpdate = true
-    ref.current.instanceColor.needsUpdate = true
-  }, [puffs])
+// Leaf cards: a painted spray cut out by an alpha test, lit from both sides, swaying a little.
+const leafMaterials = {}
+function leafMaterial(kind) {
+  if (leafMaterials[kind]) return leafMaterials[kind]
+  const m = new THREE.MeshStandardMaterial({ map: leafTexture(kind), vertexColors: true, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85 })
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uWind = wind
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWind;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float sway = sin(uWind * 1.7 + position.x * 0.9 + position.z * 0.7) + 0.5 * sin(uWind * 3.1 + position.y * 2.3);
+        transformed.x += sway * 0.025;
+        transformed.z += sway * 0.015;`)
+    // Light passing through leaves: a soft lift so shaded crowns stay green, not black.
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += diffuseColor.rgb * 0.28;',
+    )
+  }
+  return (leafMaterials[kind] = m)
+}
+
+function Trees({ trees }) {
+  const { wood, leaves } = useMemo(() => buildTrees(trees), [trees])
   return (
-    <instancedMesh ref={ref} args={[geometry, null, puffs.length]} castShadow receiveShadow>
-      <meshStandardMaterial vertexColors roughness={0.95} />
-    </instancedMesh>
+    <>
+      {wood && (
+        <mesh geometry={wood} castShadow receiveShadow>
+          <meshStandardMaterial vertexColors roughness={1} />
+        </mesh>
+      )}
+      {Object.entries(leaves).map(([kind, g]) => (
+        <mesh key={kind} geometry={g} material={leafMaterial(kind)} castShadow receiveShadow />
+      ))}
+    </>
   )
 }
 
-function Branches({ branches }) {
-  const ref = useRef()
-  useLayoutEffect(() => {
-    const m = new THREE.Matrix4()
-    branches.forEach((b, i) => ref.current.setMatrixAt(i, segmentMatrix(b.a, b.b, b.r, m)))
-    ref.current.instanceMatrix.needsUpdate = true
-  }, [branches])
-  return (
-    <instancedMesh ref={ref} args={[null, null, branches.length]} castShadow>
-      <cylinderGeometry args={[0.75, 1, 1, 7]} />
-      <meshStandardMaterial color="#6b5a4b" roughness={1} />
-    </instancedMesh>
+// Shrubs: leafy volumes filled with small-leaf cards.
+function Foliage({ foliage }) {
+  const g = useMemo(() => buildCardCloud(foliage, { cardSize: 0.42, perArea: 34, seed: 2 }), [foliage])
+  return <mesh geometry={g} material={leafMaterial('small')} castShadow receiveShadow />
+}
+
+// Yellow blossom clusters on some shrubs.
+function Flowers({ flowers }) {
+  const g = useMemo(
+    () => buildCardCloud(flowers.map((f) => ({ p: f.p, r: f.size * 0.5, color: f.color })), { cardSize: 0.22, perArea: 30, seed: 3, minCards: 2 }),
+    [flowers],
   )
+  return <mesh geometry={g} material={leafMaterial('flower')} castShadow />
 }
 
 function Rocks({ rocks }) {
   const geometry = useMemo(rockGeometry, [])
   return rocks.map((r, i) => (
     <mesh key={i} geometry={geometry} position={r.p} scale={r.scale} rotation={[0, 1.3, 0.1]} castShadow receiveShadow>
-      <meshStandardMaterial color="#a8968f" roughness={0.9} />
+      <meshStandardMaterial color="#a8968f" roughness={0.85} />
     </mesh>
   ))
 }
@@ -208,8 +208,9 @@ export default function Island({ seed = 7 }) {
         <meshStandardMaterial vertexColors roughness={1} />
       </mesh>
       <Grass tufts={plants.tufts} />
-      <Puffs puffs={plants.puffs} />
-      <Branches branches={plants.branches} />
+      <Trees trees={plants.trees} />
+      <Foliage foliage={plants.foliage} />
+      <Flowers flowers={plants.flowers} />
       <Rocks rocks={plants.rocks} />
       <Birds />
     </group>

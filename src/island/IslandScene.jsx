@@ -7,7 +7,8 @@ import Island from './Island.jsx'
 const params = new URLSearchParams(location.search)
 const seed = Number(params.get('seed')) || 7
 const view = params.has('view') ? (Number(params.get('view')) * Math.PI) / 180 : null
-const DIST = 34, HEIGHT = 13
+const DIST = Number(params.get('dist')) || 34
+const HEIGHT = DIST * 0.38
 // Default: start from the side that shows the slope and the planting best.
 const angle = view ?? (170 * Math.PI) / 180
 const cameraPosition = [Math.sin(angle) * DIST, HEIGHT, Math.cos(angle) * DIST]
