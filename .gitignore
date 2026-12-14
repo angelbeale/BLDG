@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+.vscode/
+.claude/
+# Source CAD files: only the exported GLB in public/houses/ is published
+source/
