@@ -21,12 +21,6 @@ export const houses = [
     model: null,
     spawn: { position: [0, 0, 9], yaw: 0 },
   },
-  {
-    slug: 'house-01',
-    title: 'House 01',
-    model: 'houses/house-01/model.glb',
-    spawn: { position: [-21, 0.76, 30], yaw: 0 }, // front pavilion, looking across the courtyard
-  },
 ]
 
 export const DEFAULT_HOUSE = houses[0].slug
