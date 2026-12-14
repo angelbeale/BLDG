@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
-import { useProgress } from '@react-three/drei'
+import { useProgress, Environment, Lightformer } from '@react-three/drei'
 import { getHouse, DEFAULT_HOUSE } from './houses.js'
 import { input } from './input.js'
 import Building from './Building.jsx'
@@ -33,6 +33,13 @@ function Lights() {
         shadow-camera-bottom={-25}
         shadow-bias={-0.0005}
       />
+      {/* Soft studio reflections for metal and glass, made in place (nothing downloaded). */}
+      <Environment resolution={256} environmentIntensity={0.6}>
+        <Lightformer form="rect" intensity={2} color="#ffffff" position={[0, 12, 0]} rotation-x={Math.PI / 2} scale={[40, 40, 1]} />
+        <Lightformer form="rect" intensity={1} color="#e9eef2" position={[0, 4, -30]} scale={[60, 8, 1]} />
+        <Lightformer form="rect" intensity={1} color="#f2eee9" position={[0, 4, 30]} rotation-y={Math.PI} scale={[60, 8, 1]} />
+        <Lightformer form="rect" intensity={0.6} color="#8a8780" position={[0, -6, 0]} rotation-x={-Math.PI / 2} scale={[60, 60, 1]} />
+      </Environment>
     </>
   )
 }
